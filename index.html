@@ -1,0 +1,58 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+  <meta name="description" content="Centauri Lifting Club workout tracker. Log lifts, track PRs, and see which muscles need attention." />
+  <meta name="theme-color" content="#0b0b0a" />
+  <meta name="mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+  <meta name="apple-mobile-web-app-title" content="Centauri Lift" />
+  <title>Centauri Lift</title>
+  <link rel="manifest" href="manifest.webmanifest" />
+  <link rel="icon" href="icons/icon.svg" type="image/svg+xml" />
+  <link rel="apple-touch-icon" href="icons/apple-touch-icon.png" />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Cinzel:wght@500;600&family=Inter:wght@400;500;600&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="styles.css" />
+</head>
+<body>
+  <header class="topbar">
+    <a class="brand" href="https://centauriliftingclub.com" aria-label="Centauri Lifting Club home">Centauri</a>
+    <span class="brand-sub">Lift</span>
+  </header>
+
+  <main id="view" class="view" tabindex="-1"></main>
+
+  <div id="rest" class="rest" hidden>
+    <div class="rest-bar"><div class="rest-fill" id="rest-fill"></div></div>
+    <div class="rest-row">
+      <span class="rest-label">Rest</span>
+      <span class="rest-time" id="rest-time">0:00</span>
+      <button class="chip" data-action="rest-adj" data-d="-15">−15s</button>
+      <button class="chip" data-action="rest-adj" data-d="15">+15s</button>
+      <button class="chip" data-action="rest-skip">Skip</button>
+    </div>
+  </div>
+
+  <nav class="tabbar" aria-label="Sections">
+    <a href="#train" data-view="train"><svg viewBox="0 0 24 24"><path d="M3 10v4M6 7v10M18 7v10M21 10v4M6 12h12"/></svg>Train</a>
+    <a href="#history" data-view="history"><svg viewBox="0 0 24 24"><rect x="3.5" y="5" width="17" height="15" rx="2"/><path d="M3.5 10h17M8 3v4M16 3v4"/></svg>History</a>
+    <a href="#progress" data-view="progress"><svg viewBox="0 0 24 24"><path d="M4 19h16M5 15l4-5 4 3 6-7"/></svg>Progress</a>
+    <a href="#muscles" data-view="muscles"><svg viewBox="0 0 24 24"><circle cx="12" cy="4.5" r="2"/><path d="M6 8.5h12M12 8.5v6M9 21l3-6.5 3 6.5M6 8.5l-1 5M18 8.5l1 5"/></svg>Muscles</a>
+    <a href="#tools" data-view="tools"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M12 2.5v3M12 18.5v3M2.5 12h3M18.5 12h3M5.3 5.3l2.1 2.1M16.6 16.6l2.1 2.1M5.3 18.7l2.1-2.1M16.6 7.4l2.1-2.1"/></svg>Tools</a>
+  </nav>
+
+  <div id="sheet" class="sheet" hidden>
+    <div class="sheet-backdrop" data-action="close-sheet"></div>
+    <div class="sheet-panel" role="dialog" aria-modal="true" id="sheet-panel"></div>
+  </div>
+
+  <div id="toast" class="toast" role="status" aria-live="polite"></div>
+
+  <script src="exercises.js"></script>
+  <script src="app.js"></script>
+</body>
+</html>
