@@ -6,7 +6,14 @@
    stored in pounds and converted for display.
    ========================================================= */
 
-const KEY = 'centauri-lift:v1';
+const META_KEY = 'centauri-lift:meta';
+const dataKey = (id) => `centauri-lift:v1:${id}`;
+// Default passcodes are stored only as SHA-256 of "<id>:<pin>". Changed passcodes live in localStorage.
+const PROFILES = [
+  { id: 'pierson', name: 'Pierson', pin: 'a4289e8eb3b4c38e4d6e817a51e0a9f1f3307ea50c2058a0cb117a31aed2759f' },
+  { id: 'ella', name: 'Ella', pin: '441b90daeb45093b422e5f04170c5b2da6a2474509a1eb123b84aa110bdf6fc2' },
+];
+let KEY = null; // data key of the unlocked profile; null while locked
 const LB_PER_KG = 2.20462262;
 const DAY = 864e5;
 const PLATES = { lb: [45, 35, 25, 10, 5, 2.5], kg: [25, 20, 15, 10, 5, 2.5, 1.25] };
@@ -26,6 +33,7 @@ function defaults() {
 }
 
 function load() {
+  if (!KEY) return defaults();
   try {
     const s = JSON.parse(localStorage.getItem(KEY));
     if (s && s.version === 1) return normalize(s);
@@ -45,6 +53,7 @@ let S = load();
 const ui = { view: 'train', progressEx: null, metric: 'e1rm', muscleSel: null, plateTarget: '', sheetFn: null };
 
 function save() {
+  if (!KEY) return;
   try { localStorage.setItem(KEY, JSON.stringify(S)); }
   catch (e) { toast('Storage is full. Export a backup.'); }
 }
@@ -85,6 +94,7 @@ const plural = (n, w) => `${n} ${w}${n === 1 ? '' : 's'}`;
 const compact = (v) => (v >= 10000 ? `${r1(v / 1000)}k` : num(v));
 const weekStart = () => { const d = new Date(); d.setHours(0, 0, 0, 0); d.setDate(d.getDate() - ((d.getDay() + 6) % 7)); return d.getTime(); };
 
+const STAR = '<svg viewBox="0 0 512 512"><path d="M256 92 C268 200 312 244 420 256 C312 268 268 312 256 420 C244 312 200 268 92 256 C200 244 244 200 256 92 Z" fill="#d9bd86"/><circle cx="370" cy="150" r="14" fill="#f5f0e8"/></svg>';
 const ICON = {
   check: '<svg viewBox="0 0 24 24"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg>',
   more: '<svg viewBox="0 0 24 24"><circle cx="5" cy="12" r="1.2"/><circle cx="12" cy="12" r="1.2"/><circle cx="19" cy="12" r="1.2"/></svg>',
@@ -175,6 +185,11 @@ const sheetHead = (title) => `<div class="sheet-head"><h3>${esc(title)}</h3><but
    ========================================================= */
 function render() {
   const v = document.getElementById('view');
+  document.body.classList.toggle('locked', !KEY);
+  const who = document.getElementById('who');
+  who.hidden = !KEY;
+  if (!KEY) { v.innerHTML = viewLock(); return; }
+  who.textContent = currentProfile().name;
   const views = { train: viewTrain, history: viewHistory, progress: viewProgress, muscles: viewMuscles, tools: viewTools };
   v.innerHTML = (views[ui.view] || viewTrain)();
   document.querySelectorAll('.tabbar a').forEach((a) => a.classList.toggle('on', a.dataset.view === ui.view));
@@ -604,6 +619,15 @@ function viewTools() {
   return `
     <h1>Tools</h1>
 
+    <h2>Profile</h2>
+    <div class="card">
+      <div class="row"><span class="avatar">${currentProfile().name[0]}</span><span class="grow"><b style="font-weight:600">${currentProfile().name}</b><br><span class="small muted">Data on this device is kept separate for each profile.</span></span></div>
+      <div class="btn-row" style="margin-top:12px">
+        <button class="btn" data-action="change-pin">Change passcode</button>
+        <button class="btn" data-action="lock">Switch profile</button>
+      </div>
+    </div>
+
     <h2>Plate calculator</h2>
     <div class="card">
       <div class="row">
@@ -645,7 +669,7 @@ function viewTools() {
 
     <h2>Your data</h2>
     <div class="card">
-      <p class="small muted">Everything is stored on this device only. Export a backup now and then, and import it to move to a new phone.</p>
+      <p class="small muted">${currentProfile().name}'s data is stored on this device only. Export a backup now and then, and import it to move to a new phone.</p>
       <div class="btn-row" style="margin-top:12px">
         <button class="btn" data-action="export">Export</button>
         <button class="btn" data-action="import">Import</button>
@@ -674,6 +698,99 @@ function plateOut() {
       <div class="bar-shaft"></div><div class="bar-collar"></div>${plates}<div class="bar-sleeve" style="width:${Math.max(20, 60 - side.length * 6)}px"></div>
     </div>
     <div class="plate-list">${side.length ? `Each side: <b>${side.join(' + ')}</b> ${u}` : 'Empty bar'}${Math.abs(loaded - target) > 1e-6 ? `<br>Closest you can load: <b>${r1(loaded)} ${u}</b>` : ''}</div>`;
+}
+
+/* ---------- Profiles & passcode lock ---------- */
+const meta = (() => { try { return JSON.parse(localStorage.getItem(META_KEY)) || {}; } catch (e) { return {}; } })();
+meta.pins = meta.pins || {};
+const saveMeta = () => localStorage.setItem(META_KEY, JSON.stringify(meta));
+const currentProfile = () => PROFILES.find((p) => p.id === meta.current);
+const lock = { profile: null, entry: '', fails: 0, until: 0, error: '' };
+
+async function hashPin(id, pin) {
+  const buf = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(`${id}:${pin}`));
+  return [...new Uint8Array(buf)].map((b) => b.toString(16).padStart(2, '0')).join('');
+}
+const pinHashFor = (id) => meta.pins[id] || PROFILES.find((p) => p.id === id).pin;
+
+function openProfile(id) {
+  meta.current = id;
+  saveMeta();
+  KEY = dataKey(id);
+  S = load();
+  rebuildEx();
+  ui.progressEx = null; ui.muscleSel = null; ui.plateTarget = '';
+  lock.profile = null; lock.entry = ''; lock.error = '';
+  render();
+  if (S.active && S.active.restEnd && S.active.restEnd > Date.now()) {
+    rest.end = S.active.restEnd; rest.total = S.active.restTotal || S.settings.rest; showRest();
+  }
+}
+
+function lockApp() {
+  clearInterval(rest.iv);
+  document.getElementById('rest').hidden = true;
+  document.body.classList.remove('resting');
+  closeSheet();
+  meta.current = null; saveMeta();
+  KEY = null; S = defaults();
+  render();
+  scrollTo(0, 0);
+}
+
+function viewLock() {
+  if (!lock.profile) {
+    return `<div class="lock">
+      <div class="lock-star">${STAR}</div>
+      <h1>Who's lifting?</h1>
+      <div class="profiles">${PROFILES.map((p) => `<button class="profile" data-action="pick-profile" data-id="${p.id}"><span class="avatar">${p.name[0]}</span>${p.name}</button>`).join('')}</div>
+    </div>`;
+  }
+  const p = PROFILES.find((x) => x.id === lock.profile);
+  const wait = Math.ceil((lock.until - Date.now()) / 1000);
+  return `<div class="lock">
+    <span class="avatar big">${p.name[0]}</span>
+    <h1>${p.name}</h1>
+    <p class="sub">${wait > 0 ? `Too many tries. Wait ${wait}s.` : lock.error ? esc(lock.error) : 'Enter your passcode'}</p>
+    <div class="pin-dots ${lock.error ? 'shake' : ''}">${[0, 1, 2, 3].map((i) => `<i class="${i < lock.entry.length ? 'on' : ''}"></i>`).join('')}</div>
+    <div class="keypad">
+      ${[1, 2, 3, 4, 5, 6, 7, 8, 9].map((n) => `<button data-action="pin-key" data-k="${n}">${n}</button>`).join('')}
+      <button data-action="pin-back-profiles" class="kp-text">Back</button>
+      <button data-action="pin-key" data-k="0">0</button>
+      <button data-action="pin-del" class="kp-text" aria-label="Delete">⌫</button>
+    </div>
+  </div>`;
+}
+
+async function pinKey(k) {
+  if (Date.now() < lock.until || lock.entry.length >= 4) return;
+  lock.entry += k; lock.error = '';
+  render();
+  if (lock.entry.length < 4) return;
+  const ok = (await hashPin(lock.profile, lock.entry)) === pinHashFor(lock.profile);
+  if (ok) { lock.fails = 0; openProfile(lock.profile); return; }
+  lock.fails += 1;
+  lock.entry = '';
+  lock.error = 'Wrong passcode';
+  if (lock.fails >= 5) {
+    lock.until = Date.now() + 30000; lock.fails = 0;
+    const t = setInterval(() => { if (KEY || Date.now() >= lock.until) clearInterval(t); if (!KEY) render(); }, 1000);
+  }
+  if (navigator.vibrate) navigator.vibrate(120);
+  setTimeout(render, 0);
+}
+
+function changePinSheet() {
+  const f = { cur: '', next: '', again: '' };
+  ui.pinForm = f;
+  openSheet(() => `
+    ${sheetHead('Change passcode')}
+    <div class="stack">
+      <label class="field"><span>Current passcode</span><input class="input" type="password" inputmode="numeric" maxlength="4" autocomplete="off" data-bind="pf" data-f="cur" /></label>
+      <label class="field"><span>New 4-digit passcode</span><input class="input" type="password" inputmode="numeric" maxlength="4" autocomplete="off" data-bind="pf" data-f="next" /></label>
+      <label class="field"><span>New passcode again</span><input class="input" type="password" inputmode="numeric" maxlength="4" autocomplete="off" data-bind="pf" data-f="again" /></label>
+    </div>
+    <button class="btn primary block" data-action="pin-save" style="margin-top:18px">Save passcode</button>`);
 }
 
 /* =========================================================
@@ -904,6 +1021,22 @@ const num0 = (v) => { const n = parseFloat(String(v).replace(',', '.')); return 
 const ACTIONS = {
   'close-sheet': () => closeSheet(),
 
+  // profiles
+  'pick-profile': (t) => { lock.profile = t.dataset.id; lock.entry = ''; lock.error = ''; render(); },
+  'pin-key': (t) => pinKey(t.dataset.k),
+  'pin-del': () => { lock.entry = lock.entry.slice(0, -1); lock.error = ''; render(); },
+  'pin-back-profiles': () => { lock.profile = null; lock.entry = ''; lock.error = ''; render(); },
+  lock: () => lockApp(),
+  'change-pin': () => changePinSheet(),
+  'pin-save': async () => {
+    const f = ui.pinForm, id = meta.current;
+    if ((await hashPin(id, f.cur)) !== pinHashFor(id)) { toast('Current passcode is wrong'); return; }
+    if (!/^\d{4}$/.test(f.next)) { toast('New passcode must be 4 digits'); return; }
+    if (f.next !== f.again) { toast("New passcodes don't match"); return; }
+    meta.pins[id] = await hashPin(id, f.next); saveMeta();
+    closeSheet(); toast('Passcode changed');
+  },
+
   // workout
   'start-empty': () => startWorkout(defaultName(), []),
   'start-routine': (t) => {
@@ -1071,19 +1204,20 @@ const ACTIONS = {
     const blob = new Blob([JSON.stringify(S, null, 2)], { type: 'application/json' });
     const a = document.createElement('a');
     a.href = URL.createObjectURL(blob);
-    a.download = `centauri-lift-backup-${new Date().toISOString().slice(0, 10)}.json`;
+    a.download = `centauri-lift-${meta.current}-backup-${new Date().toISOString().slice(0, 10)}.json`;
     document.body.appendChild(a); a.click(); a.remove();
     setTimeout(() => URL.revokeObjectURL(a.href), 1000);
   },
   import: () => document.getElementById('import-file').click(),
   erase: () => {
-    if (!confirm('Erase ALL workouts, routines and settings on this device? This cannot be undone.')) return;
+    if (!confirm(`Erase ALL of ${currentProfile().name}'s workouts, routines and settings on this device? This cannot be undone.`)) return;
     if (!confirm('Are you sure? Export a backup first if you might want this data.')) return;
     S = defaults(); rebuildEx(); save(); stopRest(); render(); toast('All data erased');
   },
 };
 
 const BINDS = {
+  pf: (t) => { t.value = t.value.replace(/\D/g, '').slice(0, 4); ui.pinForm[t.dataset.f] = t.value; },
   'wo-name': (t) => { S.active.name = t.value; save(); },
   w: (t) => { const v = num0(t.value); S.active.exercises[+t.dataset.i].sets[+t.dataset.j].w = v == null ? null : fromD(v); save(); },
   r: (t) => { const v = parseInt(t.value, 10); S.active.exercises[+t.dataset.i].sets[+t.dataset.j].r = Number.isFinite(v) ? v : null; save(); },
@@ -1109,6 +1243,11 @@ document.addEventListener('input', (ev) => {
 // Enter in a weight box jumps to reps; enter in reps completes the set.
 document.addEventListener('keydown', (ev) => {
   if (ev.key === 'Escape' && ui.sheetFn) closeSheet();
+  if (!KEY && lock.profile) {
+    if (/^\d$/.test(ev.key)) pinKey(ev.key);
+    else if (ev.key === 'Backspace') ACTIONS['pin-del']();
+    return;
+  }
   if (ev.key !== 'Enter') return;
   const t = ev.target;
   if (t.dataset.bind === 'w') { ev.preventDefault(); t.closest('tr').querySelectorAll('input')[1].focus(); }
@@ -1140,19 +1279,16 @@ function route() {
 window.addEventListener('hashchange', route);
 let lastW = innerWidth;
 window.addEventListener('resize', () => { if (innerWidth !== lastW) { lastW = innerWidth; drawCharts(document); } });
-window.addEventListener('storage', (e) => { if (e.key === KEY) { S = load(); rebuildEx(); render(); } });
+window.addEventListener('storage', (e) => { if (KEY && e.key === KEY) { S = load(); rebuildEx(); render(); } });
 
 setInterval(() => {
   const el = document.getElementById('elapsed');
-  if (el && S.active) el.textContent = clock((Date.now() - S.active.start) / 1000);
+  if (el && KEY && S.active) el.textContent = clock((Date.now() - S.active.start) / 1000);
 }, 1000);
 
 rebuildEx();
 ui.view = location.hash.replace('#', '') || 'train';
-render();
-if (S.active && S.active.restEnd && S.active.restEnd > Date.now()) {
-  rest.end = S.active.restEnd; rest.total = S.active.restTotal || S.settings.rest; showRest();
-}
+if (currentProfile()) openProfile(meta.current); else render();
 if (navigator.storage && navigator.storage.persist) navigator.storage.persist().catch(() => {});
 if ('serviceWorker' in navigator && location.protocol.startsWith('http')) {
   window.addEventListener('load', () => navigator.serviceWorker.register('sw.js').catch(() => {}));
