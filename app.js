@@ -12,6 +12,10 @@ const dataKey = (id) => `centauri-lift:v1:${id}`;
 const PROFILES = [
   { id: 'pierson', name: 'Pierson', pin: 'a4289e8eb3b4c38e4d6e817a51e0a9f1f3307ea50c2058a0cb117a31aed2759f' },
   { id: 'ella', name: 'Ella', pin: '441b90daeb45093b422e5f04170c5b2da6a2474509a1eb123b84aa110bdf6fc2' },
+  { id: 'aidan', name: 'Aidan', pin: '3397cedd45493feff01465684c03b43306b0afc7bab0c2d34b79564cbc29a402' },
+  { id: 'phillip', name: 'Phillip', pin: '5e03959fae956563e07cf576b0af4de834532cf28922f6135f6a7cabb8f5768e' },
+  { id: 'jonathan', name: 'Jonathan', pin: '3d10df19c71f393562ad0be07841b932474276c06d881545cb0a8591eb5f5d4c' },
+  { id: 'ollie', name: 'Ollie', pin: 'b1c4ac5d87fe50032a3c70ce59cfee9d8b54d4ef505af294cd497738fe7ea2bd' },
 ];
 let KEY = null; // data key of the unlocked profile; null while locked
 const LB_PER_KG = 2.20462262;
