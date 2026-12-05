@@ -705,7 +705,7 @@ const meta = (() => { try { return JSON.parse(localStorage.getItem(META_KEY)) ||
 meta.pins = meta.pins || {};
 const saveMeta = () => localStorage.setItem(META_KEY, JSON.stringify(meta));
 const currentProfile = () => PROFILES.find((p) => p.id === meta.current);
-const lock = { profile: null, entry: '', fails: 0, until: 0, error: '' };
+const lock = { welcome: null, entry: '', fails: 0, until: 0, error: '' };
 
 async function hashPin(id, pin) {
   const buf = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(`${id}:${pin}`));
@@ -720,7 +720,7 @@ function openProfile(id) {
   S = load();
   rebuildEx();
   ui.progressEx = null; ui.muscleSel = null; ui.plateTarget = '';
-  lock.profile = null; lock.entry = ''; lock.error = '';
+  lock.welcome = null; lock.entry = ''; lock.error = '';
   render();
   if (S.active && S.active.restEnd && S.active.restEnd > Date.now()) {
     rest.end = S.active.restEnd; rest.total = S.active.restTotal || S.settings.rest; showRest();
@@ -739,36 +739,50 @@ function lockApp() {
 }
 
 function viewLock() {
-  if (!lock.profile) {
-    return `<div class="lock">
+  if (lock.welcome) {
+    const p = PROFILES.find((x) => x.id === lock.welcome);
+    return `<div class="lock welcome" data-action="enter-app">
       <div class="lock-star">${STAR}</div>
-      <h1>Who's lifting?</h1>
-      <div class="profiles">${PROFILES.map((p) => `<button class="profile" data-action="pick-profile" data-id="${p.id}"><span class="avatar">${p.name[0]}</span>${p.name}</button>`).join('')}</div>
+      <p class="welcome-kicker">Welcome</p>
+      <h1 class="welcome-name">${esc(p.name)}</h1>
+      <button class="btn primary" data-action="enter-app" style="margin-top:34px;min-width:180px">Let's lift</button>
     </div>`;
   }
-  const p = PROFILES.find((x) => x.id === lock.profile);
   const wait = Math.ceil((lock.until - Date.now()) / 1000);
   return `<div class="lock">
-    <span class="avatar big">${p.name[0]}</span>
-    <h1>${p.name}</h1>
-    <p class="sub">${wait > 0 ? `Too many tries. Wait ${wait}s.` : lock.error ? esc(lock.error) : 'Enter your passcode'}</p>
+    <div class="lock-star">${STAR}</div>
+    <h1>Enter passcode</h1>
+    <p class="sub">${wait > 0 ? `Too many tries. Wait ${wait}s.` : lock.error ? esc(lock.error) : '&nbsp;'}</p>
     <div class="pin-dots ${lock.error ? 'shake' : ''}">${[0, 1, 2, 3].map((i) => `<i class="${i < lock.entry.length ? 'on' : ''}"></i>`).join('')}</div>
     <div class="keypad">
       ${[1, 2, 3, 4, 5, 6, 7, 8, 9].map((n) => `<button data-action="pin-key" data-k="${n}">${n}</button>`).join('')}
-      <button data-action="pin-back-profiles" class="kp-text">Back</button>
+      <span></span>
       <button data-action="pin-key" data-k="0">0</button>
       <button data-action="pin-del" class="kp-text" aria-label="Delete">⌫</button>
     </div>
   </div>`;
 }
 
+// The passcode alone identifies the profile.
+async function matchPin(pin) {
+  for (const p of PROFILES) if ((await hashPin(p.id, pin)) === pinHashFor(p.id)) return p.id;
+  return null;
+}
+
+let welcomeTimer;
 async function pinKey(k) {
-  if (Date.now() < lock.until || lock.entry.length >= 4) return;
+  if (lock.welcome || Date.now() < lock.until || lock.entry.length >= 4) return;
   lock.entry += k; lock.error = '';
   render();
   if (lock.entry.length < 4) return;
-  const ok = (await hashPin(lock.profile, lock.entry)) === pinHashFor(lock.profile);
-  if (ok) { lock.fails = 0; openProfile(lock.profile); return; }
+  const id = await matchPin(lock.entry);
+  if (id) {
+    lock.fails = 0; lock.entry = ''; lock.welcome = id;
+    render();
+    clearTimeout(welcomeTimer);
+    welcomeTimer = setTimeout(() => { if (lock.welcome === id) openProfile(id); }, 2200);
+    return;
+  }
   lock.fails += 1;
   lock.entry = '';
   lock.error = 'Wrong passcode';
@@ -1022,10 +1036,9 @@ const ACTIONS = {
   'close-sheet': () => closeSheet(),
 
   // profiles
-  'pick-profile': (t) => { lock.profile = t.dataset.id; lock.entry = ''; lock.error = ''; render(); },
   'pin-key': (t) => pinKey(t.dataset.k),
   'pin-del': () => { lock.entry = lock.entry.slice(0, -1); lock.error = ''; render(); },
-  'pin-back-profiles': () => { lock.profile = null; lock.entry = ''; lock.error = ''; render(); },
+  'enter-app': () => { if (lock.welcome) { clearTimeout(welcomeTimer); openProfile(lock.welcome); } },
   lock: () => lockApp(),
   'change-pin': () => changePinSheet(),
   'pin-save': async () => {
@@ -1033,6 +1046,8 @@ const ACTIONS = {
     if ((await hashPin(id, f.cur)) !== pinHashFor(id)) { toast('Current passcode is wrong'); return; }
     if (!/^\d{4}$/.test(f.next)) { toast('New passcode must be 4 digits'); return; }
     if (f.next !== f.again) { toast("New passcodes don't match"); return; }
+    const taken = await matchPin(f.next);
+    if (taken && taken !== id) { toast('That passcode is taken. Pick another.'); return; }
     meta.pins[id] = await hashPin(id, f.next); saveMeta();
     closeSheet(); toast('Passcode changed');
   },
@@ -1243,7 +1258,7 @@ document.addEventListener('input', (ev) => {
 // Enter in a weight box jumps to reps; enter in reps completes the set.
 document.addEventListener('keydown', (ev) => {
   if (ev.key === 'Escape' && ui.sheetFn) closeSheet();
-  if (!KEY && lock.profile) {
+  if (!KEY && !lock.welcome) {
     if (/^\d$/.test(ev.key)) pinKey(ev.key);
     else if (ev.key === 'Backspace') ACTIONS['pin-del']();
     return;

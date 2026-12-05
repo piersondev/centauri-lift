@@ -316,3 +316,9 @@ body.locked .view { padding-bottom: 40px; }
 }
 .keypad button:active { background: var(--line); }
 .keypad .kp-text { background: none; border: none; font-size: 15px; color: var(--muted); }
+
+.lock .sub { min-height: 22px; }
+.welcome { padding-top: 14vh; cursor: pointer; animation: fadein 0.4s ease-out; }
+.welcome-kicker { margin-top: 22px; font-size: 13px; letter-spacing: 0.32em; text-transform: uppercase; color: var(--accent); }
+.welcome-name { font-size: 40px; margin-top: 6px; }
+@keyframes fadein { from { opacity: 0; transform: translateY(8px); } }
