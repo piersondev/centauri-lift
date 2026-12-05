@@ -263,6 +263,7 @@ function exCard(e, i, bests) {
   const prev = lastPerformance(e.exId) || [];
   const rows = e.sets.map((s, j) => {
     const p = prev[j] || prev[prev.length - 1];
+    const ph = e.sug ? { w: e.sug.w, r: e.sug.r } : p; // overload suggestion replaces last time's numbers as the default
     const pr = isPR(e.exId, s, bests);
     const prevTxt = p ? `${p.w ? W(p.w) : bw ? 'BW' : '0'} × ${p.r}` : '—';
     return `
@@ -270,9 +271,9 @@ function exCard(e, i, bests) {
         <td class="n">${j + 1}</td>
         <td class="prev">${prevTxt}</td>
         <td><input class="set-in" inputmode="decimal" enterkeyhint="next" data-bind="w" data-i="${i}" data-j="${j}"
-             value="${s.w != null ? Wi(s.w) : ''}" placeholder="${p ? (p.w ? Wi(p.w) : '0') : ''}" aria-label="Set ${j + 1} weight" /></td>
+             value="${s.w != null ? Wi(s.w) : ''}" placeholder="${ph ? (ph.w ? Wi(ph.w) : '0') : ''}" aria-label="Set ${j + 1} weight" /></td>
         <td><input class="set-in" inputmode="numeric" enterkeyhint="done" data-bind="r" data-i="${i}" data-j="${j}"
-             value="${s.r != null ? s.r : ''}" placeholder="${p ? p.r : ''}" aria-label="Set ${j + 1} reps" /></td>
+             value="${s.r != null ? s.r : ''}" placeholder="${ph ? ph.r : ''}" aria-label="Set ${j + 1} reps" /></td>
         <td class="ok"><button class="check ${s.done ? 'on' : ''}" data-action="toggle-set" data-i="${i}" data-j="${j}"
              aria-pressed="${s.done}" aria-label="Complete set ${j + 1}">${ICON.check}</button>${pr ? '<span class="pr-dot">PR</span>' : ''}</td>
       </tr>`;
@@ -286,6 +287,7 @@ function exCard(e, i, bests) {
         </div>
         <button class="icon-btn" data-action="ex-menu" data-i="${i}" aria-label="Exercise options">${ICON.more}</button>
       </div>
+      ${e.sug ? sugBlock(e, i) : ''}
       <table class="sets">
         <thead><tr><th>Set</th><th>Previous</th><th>${bw ? '+' : ''}${unit()}</th><th>Reps</th><th>Done</th></tr></thead>
         <tbody>${rows}</tbody>
@@ -637,6 +639,8 @@ function viewTools() {
       </div>
     </div>
 
+    ${overloadOn() ? overloadCard() : ''}
+
     <h2>Plate calculator</h2>
     <div class="card">
       <div class="row">
@@ -816,6 +820,147 @@ function changePinSheet() {
     <button class="btn primary block" data-action="pin-save" style="margin-top:18px">Save passcode</button>`);
 }
 
+/* ---------- Progressive overload (enabled per profile) ----------
+   1. Strength estimate: estimated 1RM (Epley) of each session's top set: 70% the latest
+      session, 30% an exponentially weighted average of recent sessions.
+   2. Attainability model: P(hit) = sigmoid(a + off[exercise] - b * overload%), where
+      overload% is how far the suggestion's e1RM sits above that estimate. a and b are
+      shared; off is a per-exercise adjustment. Every finished exercise with a suggestion
+      updates them by online logistic regression: explicit yes/no answers count fully,
+      and when there is no answer the logged sets are used at half weight.
+   3. Each session the target step is the overload% where P(hit) = 80%, clamped to
+      -10%..+7.5% and reduced after more than two weeks off. The suggestion is the
+      weight × reps (in real plate increments, near the usual rep target) whose e1RM is
+      closest to that target without going over. */
+const OVERLOAD_PROFILES = ['pierson'];
+const overloadOn = () => OVERLOAD_PROFILES.includes(meta.current);
+const P_TARGET = 0.8;
+const LOGIT_TARGET = Math.log(P_TARGET / (1 - P_TARGET));
+const sigmoid = (z) => 1 / (1 + Math.exp(-z));
+const clamp = (v, lo, hi) => Math.min(hi, Math.max(lo, v));
+
+function model() {
+  if (!S.overload) S.overload = { a: 2.2, b: 0.35, n: 0, yes: 0, ex: {} };
+  return S.overload;
+}
+function targetStep(exId) {
+  const m = model(), off = (exId && m.ex[exId] ? m.ex[exId].off : 0);
+  return clamp((m.a + off - LOGIT_TARGET) / m.b / 100, -0.10, 0.075);
+}
+const topSet = (sets) => sets.reduce((m, s) => (e1(s.w, s.r) > e1(m.w, m.r) ? s : m));
+
+function suggest(exId) {
+  const ses = sessionsFor(exId).slice(-6);
+  if (!ses.length) return null;
+  const last = ses[ses.length - 1];
+  let x = targetStep(exId);
+  const days = daysAgo(last.t);
+  if (days > 14) x -= Math.min(0.10, ((days - 14) / 7) * 0.01);
+
+  // Blend: 70% latest session, 30% exponentially weighted history (smooths an off day).
+  const blend = (vals) => {
+    let ew = 0, ws = 0;
+    vals.forEach((v, i) => { const k = 0.4 ** (vals.length - 1 - i); ew += k * v; ws += k; });
+    return 0.7 * vals[vals.length - 1] + 0.3 * (ew / ws);
+  };
+
+  if (last.sets.every((s) => !(s.w > 0))) {
+    // Bodyweight: progress reps, measured on the same 1RM-equivalent scale (1 + reps/30).
+    const est = blend(ses.map((s) => Math.max(...s.sets.map((z) => z.r))));
+    const r = Math.max(1, Math.floor((30 + est) * (1 + x) * 1.012 - 30));
+    return { w: 0, r, x: (30 + r) / (30 + est) - 1, est };
+  }
+
+  const est = blend(ses.map((s) => { const t = topSet(s.sets); return e1(t.w, t.r); }));
+  // Rep target: the most common top-set reps recently (latest wins ties), so reps don't drift up.
+  const repCount = {};
+  ses.forEach((s) => { const r = topSet(s.sets).r; repCount[r] = (repCount[r] || 0) + 1; });
+  const lastR = topSet(last.sets).r;
+  const rt = +Object.keys(repCount).reduce((a, b) => (repCount[b] > repCount[a] || (repCount[b] === repCount[a] && +b === lastR) ? b : a));
+
+  const top = topSet(last.sets);
+  const inc = unit() === 'kg' ? (ex(exId).equip === 'dumbbell' ? 2 : 2.5) : 5;
+  const goal = toD(est * (1 + x));
+  const wLast = toD(top.w);
+  let best = null;
+  for (let k = -4; k <= 3; k++) {
+    const w = Math.round((wLast + k * inc) / inc) * inc;
+    if (w <= 0) continue;
+    for (let r = Math.max(1, rt - 3); r <= rt + 3; r++) {
+      const v = e1(w, r);
+      if (v > goal * 1.012) continue; // allow ~1% over to absorb plate rounding
+      const score = v - Math.abs(r - rt) * 0.012 * goal; // stay near the usual rep target
+      if (!best || score > best.score) best = { w, r, score };
+    }
+  }
+  if (!best) best = { w: Math.max(inc, Math.floor((wLast * 0.9) / inc) * inc), r: rt };
+  const wLb = fromD(best.w);
+  return { w: wLb, r: best.r, x: e1(wLb, best.r) / est - 1, est };
+}
+
+function outcomeOf(e) {
+  if (!e.sug) return null;
+  if (e.fb === true || e.fb === false) return { y: e.fb ? 1 : 0, wt: 1 };
+  const done = e.sets.filter((s) => s.done && s.r > 0);
+  if (!done.length) return null;
+  const hit = done.every((s) => (s.w || 0) >= e.sug.w - 0.01 && s.r >= e.sug.r);
+  return { y: hit ? 1 : 0, wt: 0.5 };
+}
+
+function learn(exId, sug, o) {
+  const m = model();
+  const exm = m.ex[exId] || (m.ex[exId] = { off: 0, n: 0 });
+  const xs = sug.x * 100;
+  const p = sigmoid(m.a + exm.off - m.b * xs);
+  const err = (o.y - p) * o.wt;
+  const lr = 0.4 / Math.sqrt(1 + m.n / 3); // learns fast at first, steadier with more answers
+  m.a = clamp(m.a + lr * err, -1, 6);
+  exm.off = clamp(exm.off * 0.97 + lr * 1.2 * err, -3, 3);
+  m.b = clamp(m.b - lr * err * xs * 0.03, 0.12, 1.2);
+  m.n += o.wt; m.yes += o.y * o.wt; exm.n += 1;
+}
+
+function sugBlock(e, i) {
+  const s = e.sug, anyDone = e.sets.some((x) => x.done);
+  const what = s.w ? `${W(s.w)} ${unit()} × ${s.r}` : `${s.r} reps`;
+  const pct = `${s.x >= 0 ? '+' : '−'}${num(Math.abs(s.x * 100))}% ${s.w ? 'vs est. 1RM' : 'vs last time'}`;
+  let fb = '';
+  if (e.fb != null) {
+    fb = `<div class="sug-q"><span>${e.fb ? 'You said this was attainable' : 'You said this was not attainable'}</span><button class="chip" data-action="sug-fb" data-i="${i}" data-v="">Change</button></div>`;
+  } else if (anyDone) {
+    fb = `<div class="sug-q"><span>Was this attainable?</span><button class="chip" data-action="sug-fb" data-i="${i}" data-v="1">Yes</button><button class="chip" data-action="sug-fb" data-i="${i}" data-v="0">No</button></div>`;
+  }
+  return `<div class="sug"><div class="row between"><span><span class="sug-k">Overload</span><b>${what}</b></span><span class="small muted">${pct}</span></div>${fb}</div>`;
+}
+
+function startChoice(name, items, routineId) {
+  if (!overloadOn()) return startWorkout(name, items, routineId);
+  if (S.active) return startWorkout(name, items, routineId);
+  ui.pendingStart = { name, items, routineId };
+  openSheet(() => `
+    ${sheetHead(`Start ${name}`)}
+    <p class="sub">Progressive overload suggests a weight for each exercise that you should be able to hit, based on your history and your yes/no answers.</p>
+    <div class="stack" style="margin-top:16px">
+      <button class="btn primary block" data-action="start-ol" data-ol="1">Start with overload suggestions</button>
+      <button class="btn block" data-action="start-ol" data-ol="0">Start without</button>
+    </div>`);
+}
+
+function overloadCard() {
+  const m = model(), n = Math.round(m.n), step = targetStep();
+  return `
+    <h2>Progressive overload</h2>
+    <div class="card">
+      <p class="small muted">Suggestions currently aim about <b style="color:var(--text)">${step >= 0 ? '+' : '−'}${num(Math.abs(step * 100))}%</b> above your estimated 1RM, picked so you'd hit them about 4 times out of 5. Each yes/no answer tunes this overall and for that exercise.</p>
+      <div class="stats" style="margin-top:12px">
+        <div class="stat"><b>${n}</b><span>Answers</span></div>
+        <div class="stat"><b>${m.n ? `${Math.round((m.yes / m.n) * 100)}%` : '—'}</b><span>Attainable</span></div>
+        <div class="stat"><b>${Object.keys(m.ex).length}</b><span>Exercises tuned</span></div>
+      </div>
+      <button class="btn block ghost danger" data-action="ol-reset" style="margin-top:10px">Reset learning</button>
+    </div>`;
+}
+
 /* =========================================================
    Pickers & editors (sheets)
    ========================================================= */
@@ -920,11 +1065,16 @@ function summarySheet(w, prs) {
    ========================================================= */
 const blankSet = () => ({ w: null, r: null, done: false });
 
-function startWorkout(name, items, routineId) {
+function startWorkout(name, items, routineId, opts = {}) {
   if (S.active) { toast('Finish or discard your current workout first'); location.hash = 'train'; return false; }
+  const overload = !!opts.overload && overloadOn();
   S.active = {
-    id: uid(), name, start: Date.now(), routineId: routineId || null,
-    exercises: items.map((it) => ({ exId: it.exId, sets: Array.from({ length: Math.max(1, it.sets || 3) }, blankSet) })),
+    id: uid(), name, start: Date.now(), routineId: routineId || null, overload,
+    exercises: items.map((it) => ({
+      exId: it.exId,
+      sets: Array.from({ length: Math.max(1, it.sets || 3) }, blankSet),
+      sug: overload ? suggest(it.exId) : null,
+    })),
   };
   save();
   closeSheet();
@@ -939,7 +1089,11 @@ function defaultName() {
 
 function finishWorkout() {
   const a = S.active;
-  const kept = a.exercises.map((e) => ({ exId: e.exId, sets: doneSets(e).map((s) => ({ w: s.w || 0, r: s.r, done: true })) })).filter((e) => e.sets.length);
+  const kept = a.exercises.map((e) => ({
+    exId: e.exId,
+    sets: doneSets(e).map((s) => ({ w: s.w || 0, r: s.r, done: true })),
+    ...(e.sug ? { sug: e.sug, fb: e.fb ?? null } : {}),
+  })).filter((e) => e.sets.length);
   if (!kept.length) {
     if (confirm('No sets are checked off. Discard this workout?')) discardWorkout(true);
     return;
@@ -952,6 +1106,7 @@ function finishWorkout() {
     const cand = e.sets.filter((s) => isPR(e.exId, s, bests));
     if (cand.length) prs.push({ exId: e.exId, s: cand.reduce((m, s) => (s.w > 0 ? (e1(s.w, s.r) > e1(m.w, m.r) ? s : m) : s.r > m.r ? s : m)) });
   }
+  for (const e of a.exercises) { const o = outcomeOf(e); if (o) learn(e.exId, e.sug, o); }
   const w = { id: a.id, name: a.name.trim() || 'Workout', start: a.start, end: Date.now(), routineId: a.routineId, exercises: kept };
   S.workouts.push(w);
   S.active = null;
@@ -1065,11 +1220,21 @@ const ACTIONS = {
   'start-empty': () => startWorkout(defaultName(), []),
   'start-routine': (t) => {
     const r = S.routines.find((x) => x.id === t.dataset.id);
-    if (r) startWorkout(r.name, r.items, r.id);
+    if (r) startChoice(r.name, r.items, r.id);
+  },
+  'start-ol': (t) => { const p = ui.pendingStart; if (p) startWorkout(p.name, p.items, p.routineId, { overload: t.dataset.ol === '1' }); },
+  'sug-fb': (t) => {
+    const e = S.active.exercises[+t.dataset.i];
+    e.fb = t.dataset.v === '' ? null : t.dataset.v === '1';
+    save(); render();
+  },
+  'ol-reset': () => {
+    if (!confirm('Reset what the overload model has learned? Your workouts are kept.')) return;
+    delete S.overload; save(); render(); toast('Overload learning reset');
   },
   'add-ex': () => openPicker({
     onDone: (ids) => {
-      for (const id of ids) S.active.exercises.push({ exId: id, sets: Array.from({ length: 3 }, blankSet) });
+      for (const id of ids) S.active.exercises.push({ exId: id, sets: Array.from({ length: 3 }, blankSet), sug: S.active.overload ? suggest(id) : null });
       save(); closeSheet(); render();
       requestAnimationFrame(() => document.querySelectorAll('.ex-card')[S.active.exercises.length - ids.length]?.scrollIntoView({ behavior: 'smooth', block: 'start' }));
     },
@@ -1173,7 +1338,7 @@ const ACTIONS = {
   'open-wo': (t) => workoutSheet(t.dataset.id),
   'repeat-wo': (t) => {
     const w = S.workouts.find((x) => x.id === t.dataset.id);
-    if (w) startWorkout(w.name, w.exercises.map((e) => ({ exId: e.exId, sets: e.sets.length })), w.routineId);
+    if (w) startChoice(w.name, w.exercises.map((e) => ({ exId: e.exId, sets: e.sets.length })), w.routineId);
   },
   'wo-to-routine': (t) => {
     const w = S.workouts.find((x) => x.id === t.dataset.id);

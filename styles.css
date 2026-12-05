@@ -322,3 +322,9 @@ body.locked .view { padding-bottom: 40px; }
 .welcome-kicker { margin-top: 22px; font-size: 13px; letter-spacing: 0.32em; text-transform: uppercase; color: var(--accent); }
 .welcome-name { font-size: 40px; margin-top: 6px; }
 @keyframes fadein { from { opacity: 0; transform: translateY(8px); } }
+
+/* ---------- progressive overload ---------- */
+.sug { margin-top: 10px; padding: 10px 12px; border-radius: 10px; background: rgba(217, 189, 134, 0.08); border: 1px solid rgba(217, 189, 134, 0.28); font-size: 14px; }
+.sug-k { font-size: 10px; letter-spacing: 0.14em; text-transform: uppercase; color: var(--accent); font-weight: 700; margin-right: 8px; }
+.sug-q { display: flex; align-items: center; gap: 8px; margin-top: 8px; font-size: 13px; color: var(--muted); }
+.sug-q span { flex: 1; }
