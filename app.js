@@ -19,6 +19,8 @@ const PROFILES = [
   { id: 'dad', name: 'Dad', pin: 'fd0049e54f9e6b16aa1754ba9e1a88cf9fd9caeb435e053e52437cf333be3334' },
   { id: 'mom', name: 'Mom', pin: '305d3566fef9363d805e57c3b584a4efe27ef90082d681f318379f8a9ae2b762' },
   { id: 'eric', name: 'Eric', pin: '3eb5708332947d8166a70248f79f262bed758e94de3415b8bfd3b4e82c6490b4' },
+  { id: 'peyton', name: 'Peyton', pin: '0026439f32bdcfafdf0422768a473484957ff8aee15121a38259fe7e62c185d5' },
+  { id: 'ishan', name: 'Ishan', pin: '161b21b098073b0d37c46279b570fd473efa478daefde88503d8a66f377f1058' },
 ];
 let KEY = null; // data key of the unlocked profile; null while locked
 const LB_PER_KG = 2.20462262;
