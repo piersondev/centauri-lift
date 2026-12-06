@@ -121,8 +121,10 @@ const sortedWorkouts = () => [...S.workouts].sort((a, b) => b.start - a.start);
 const volumeOf = (w) => w.exercises.reduce((t, e) => t + doneSets(e).reduce((a, s) => a + (s.w || 0) * s.r, 0), 0);
 const setCount = (w) => w.exercises.reduce((t, e) => t + doneSets(e).length, 0);
 
-function lastPerformance(exId) {
+// While editing a past workout, "previous" means sessions before it, never the workout itself.
+function lastPerformance(exId, before = Infinity, skipId = null) {
   for (const w of sortedWorkouts()) {
+    if (w.id === skipId || w.start >= before) continue;
     const e = w.exercises.find((x) => x.exId === exId);
     if (e && doneSets(e).length) return doneSets(e);
   }
@@ -130,9 +132,9 @@ function lastPerformance(exId) {
 }
 
 // Best estimated 1RM and best bodyweight reps per exercise, from saved workouts.
-function priorBests() {
+function priorBests(skipId = null) {
   const b = {};
-  for (const w of S.workouts) for (const e of w.exercises) {
+  for (const w of S.workouts) if (w.id !== skipId) for (const e of w.exercises) {
     const p = b[e.exId] || (b[e.exId] = { e1: 0, reps: 0 });
     for (const s of doneSets(e)) {
       if (s.w > 0) p.e1 = Math.max(p.e1, e1(s.w, s.r));
@@ -240,19 +242,27 @@ function viewTrainIdle() {
   `;
 }
 
+const toLocalInput = (t) => { const d = new Date(t); d.setMinutes(d.getMinutes() - d.getTimezoneOffset()); return d.toISOString().slice(0, 16); };
+
 function viewActive() {
   const a = S.active;
-  const bests = priorBests();
+  const bests = priorBests(a.editOf);
+  const ed = !!a.editOf;
   return `
+    ${ed ? '<p class="edit-kicker">Editing past workout</p>' : ''}
     <div class="wo-head">
       <input class="wo-name" value="${esc(a.name)}" data-bind="wo-name" aria-label="Workout name" />
-      <span class="timer" id="elapsed">${clock((Date.now() - a.start) / 1000)}</span>
+      ${ed ? '' : `<span class="timer" id="elapsed">${clock((Date.now() - a.start) / 1000)}</span>`}
     </div>
+    ${ed ? `<div class="edit-when">
+      <label class="field"><span>Date &amp; time</span><input class="input" type="datetime-local" value="${toLocalInput(a.start)}" data-bind="wo-date" /></label>
+      <label class="field"><span>Duration (min)</span><input class="input" inputmode="numeric" value="${Math.round(a.dur / 60000)}" data-bind="wo-dur" /></label>
+    </div>` : ''}
     ${a.exercises.map((e, i) => exCard(e, i, bests)).join('') || '<div class="card empty small">Add your first exercise to get started.</div>'}
     <button class="btn block" data-action="add-ex" style="margin-top:4px">+ Add exercise</button>
     <div class="btn-row" style="margin-top:22px">
-      <button class="btn ghost danger" data-action="discard">Discard</button>
-      <button class="btn primary" data-action="finish">Finish workout</button>
+      <button class="btn ghost danger" data-action="discard">${ed ? 'Cancel' : 'Discard'}</button>
+      <button class="btn primary" data-action="finish">${ed ? 'Save changes' : 'Finish workout'}</button>
     </div>
   `;
 }
@@ -260,10 +270,11 @@ function viewActive() {
 function exCard(e, i, bests) {
   const x = ex(e.exId);
   const bw = x.equip === 'bodyweight';
-  const prev = lastPerformance(e.exId) || [];
+  const ed = S.active && S.active.editOf;
+  const prev = (ed ? lastPerformance(e.exId, S.active.start, ed) : lastPerformance(e.exId)) || [];
   const rows = e.sets.map((s, j) => {
     const p = prev[j] || prev[prev.length - 1];
-    const ph = e.sug ? { w: e.sug.w, r: e.sug.r } : p; // overload suggestion replaces last time's numbers as the default
+    const ph = e.sug && !ed ? { w: e.sug.w, r: e.sug.r } : p; // overload suggestion replaces last time's numbers as the default
     const pr = isPR(e.exId, s, bests);
     const prevTxt = p ? `${p.w ? W(p.w) : bw ? 'BW' : '0'} × ${p.r}` : '—';
     return `
@@ -287,7 +298,7 @@ function exCard(e, i, bests) {
         </div>
         <button class="icon-btn" data-action="ex-menu" data-i="${i}" aria-label="Exercise options">${ICON.more}</button>
       </div>
-      ${e.sug ? sugBlock(e, i) : ''}
+      ${e.sug && !ed ? sugBlock(e, i) : ''}
       <table class="sets">
         <thead><tr><th>Set</th><th>Previous</th><th>${bw ? '+' : ''}${unit()}</th><th>Reps</th><th>Done</th></tr></thead>
         <tbody>${rows}</tbody>
@@ -345,6 +356,7 @@ function workoutSheet(id) {
       <button class="btn" data-action="repeat-wo" data-id="${w.id}">Repeat</button>
       <button class="btn" data-action="wo-to-routine" data-id="${w.id}">Save as routine</button>
     </div>
+    <button class="btn block" data-action="edit-wo" data-id="${w.id}" style="margin-top:10px">Edit workout</button>
     <button class="btn block ghost danger" data-action="delete-wo" data-id="${w.id}" style="margin-top:10px">Delete workout</button>
   `);
 }
@@ -532,7 +544,7 @@ function muscleStatus() {
   for (const m of Object.keys(MUSCLES)) st[m] = { last: null, by: null, week: 0 };
   const wk = Date.now() - 7 * DAY;
   const list = [...S.workouts];
-  if (S.active) list.push({ ...S.active, end: Date.now() });
+  if (S.active && !S.active.editOf) list.push({ ...S.active, end: Date.now() });
   for (const w of list) for (const e of w.exercises) {
     const n = doneSets(e).length;
     if (!n) continue;
@@ -1066,7 +1078,7 @@ function summarySheet(w, prs) {
 const blankSet = () => ({ w: null, r: null, done: false });
 
 function startWorkout(name, items, routineId, opts = {}) {
-  if (S.active) { toast('Finish or discard your current workout first'); location.hash = 'train'; return false; }
+  if (S.active) { toast(S.active.editOf ? 'Save or cancel the workout you are editing first' : 'Finish or discard your current workout first'); location.hash = 'train'; return false; }
   const overload = !!opts.overload && overloadOn();
   S.active = {
     id: uid(), name, start: Date.now(), routineId: routineId || null, overload,
@@ -1087,8 +1099,53 @@ function defaultName() {
   return h < 12 ? 'Morning Workout' : h < 17 ? 'Afternoon Workout' : 'Evening Workout';
 }
 
+function editWorkout(id) {
+  if (S.active) { toast(S.active.editOf ? 'Save or cancel the workout you are editing first' : 'Finish or discard your current workout first'); closeSheet(); location.hash = 'train'; return; }
+  const w = S.workouts.find((x) => x.id === id);
+  if (!w) return;
+  S.active = {
+    id: w.id, editOf: w.id, name: w.name, start: w.start, dur: Math.max(0, w.end - w.start), routineId: w.routineId || null, overload: false,
+    exercises: w.exercises.map((e) => ({ ...e, sets: e.sets.map((x) => ({ w: x.w, r: x.r, done: true })) })),
+  };
+  save();
+  closeSheet();
+  if (ui.view !== 'train') location.hash = 'train'; else render();
+  scrollTo(0, 0);
+}
+
+function saveEdit() {
+  const a = S.active;
+  const kept = a.exercises.map((e) => {
+    const o = { exId: e.exId, sets: doneSets(e).map((s) => ({ w: s.w || 0, r: s.r, done: true })) };
+    if (e.sug) { o.sug = e.sug; o.fb = e.fb ?? null; }
+    return o;
+  }).filter((e) => e.sets.length);
+  const i = S.workouts.findIndex((x) => x.id === a.editOf);
+  if (!kept.length) {
+    if (!confirm('No sets are checked off. Delete this workout?')) return;
+    if (i >= 0) S.workouts.splice(i, 1);
+    S.active = null; save(); render(); toast('Workout deleted'); return;
+  }
+  const open = a.exercises.reduce((t, e) => t + e.sets.filter((s) => !s.done).length, 0);
+  if (open && !confirm(`${plural(open, 'set')} not checked off and will be removed. Save anyway?`)) return;
+  const w = { id: a.editOf, name: a.name.trim() || 'Workout', start: a.start, end: a.start + a.dur, routineId: a.routineId, exercises: kept };
+  if (i >= 0) S.workouts[i] = w; else S.workouts.push(w);
+  S.active = null;
+  save();
+  backToWorkout(w.id);
+  toast('Workout updated');
+}
+
+// Return to History with the workout's detail sheet open (the hash change would otherwise close it).
+function backToWorkout(id) {
+  if (ui.view === 'history') { render(); workoutSheet(id); return; }
+  ui.reopenWo = id;
+  location.hash = 'history';
+}
+
 function finishWorkout() {
   const a = S.active;
+  if (a.editOf) return saveEdit();
   const kept = a.exercises.map((e) => ({
     exId: e.exId,
     sets: doneSets(e).map((s) => ({ w: s.w || 0, r: s.r, done: true })),
@@ -1117,6 +1174,12 @@ function finishWorkout() {
 }
 
 function discardWorkout(skipConfirm) {
+  if (S.active.editOf) {
+    if (!confirm('Cancel editing? Your changes won\'t be saved.')) return;
+    const id = S.active.editOf;
+    S.active = null; save(); backToWorkout(id);
+    return;
+  }
   if (!skipConfirm && !confirm('Discard this workout? Nothing from it will be saved.')) return;
   S.active = null;
   save();
@@ -1255,11 +1318,11 @@ const ACTIONS = {
     if (s.r == null) s.r = parseInt(rIn.placeholder, 10) || null;
     if (!(s.r > 0)) { toast('Enter reps first'); rIn.focus(); return; }
     if (s.w == null) { const p = num0(wIn.placeholder); s.w = p != null ? fromD(p) : 0; }
-    const bests = priorBests();
+    const bests = priorBests(S.active.editOf);
     s.done = true;
     if (navigator.vibrate) navigator.vibrate(15);
     if (isPR(e.exId, s, bests)) toast(`New PR: ${ex(e.exId).name}, ${s.w ? `${W(s.w)} × ${s.r}` : `${s.r} reps`}`);
-    save(); render(); startRest();
+    save(); render(); if (!S.active.editOf) startRest();
   },
   'ex-menu': (t) => {
     const i = +t.dataset.i;
@@ -1336,6 +1399,7 @@ const ACTIONS = {
 
   // history
   'open-wo': (t) => workoutSheet(t.dataset.id),
+  'edit-wo': (t) => editWorkout(t.dataset.id),
   'repeat-wo': (t) => {
     const w = S.workouts.find((x) => x.id === t.dataset.id);
     if (w) startChoice(w.name, w.exercises.map((e) => ({ exId: e.exId, sets: e.sets.length })), w.routineId);
@@ -1408,6 +1472,8 @@ const ACTIONS = {
 const BINDS = {
   pf: (t) => { t.value = t.value.replace(/\D/g, '').slice(0, 4); ui.pinForm[t.dataset.f] = t.value; },
   'wo-name': (t) => { S.active.name = t.value; save(); },
+  'wo-date': (t) => { const v = new Date(t.value).getTime(); if (Number.isFinite(v)) { S.active.start = v; save(); } },
+  'wo-dur': (t) => { const v = parseInt(t.value, 10); if (Number.isFinite(v) && v >= 0) { S.active.dur = v * 60000; save(); } },
   w: (t) => { const v = num0(t.value); S.active.exercises[+t.dataset.i].sets[+t.dataset.j].w = v == null ? null : fromD(v); save(); },
   r: (t) => { const v = parseInt(t.value, 10); S.active.exercises[+t.dataset.i].sets[+t.dataset.j].r = Number.isFinite(v) ? v : null; save(); },
   'pick-q': (t) => { ui.pick.q = t.value; document.getElementById('pick-list').innerHTML = pickList(); },
@@ -1464,6 +1530,7 @@ function route() {
   closeSheet();
   render();
   if (changed) scrollTo(0, 0);
+  if (ui.reopenWo) { const id = ui.reopenWo; ui.reopenWo = null; if (v === 'history') workoutSheet(id); }
 }
 window.addEventListener('hashchange', route);
 let lastW = innerWidth;

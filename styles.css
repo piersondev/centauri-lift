@@ -146,6 +146,9 @@ select.input { appearance: none; background-image: linear-gradient(45deg, transp
 .wo-head { display: flex; align-items: center; gap: 10px; margin-bottom: 14px; }
 .wo-name { flex: 1; min-width: 0; background: none; border: none; font-family: var(--font-brand); font-size: 22px; font-weight: 600; letter-spacing: 0.04em; padding: 4px 0; border-bottom: 1px dashed transparent; }
 .wo-name:focus { outline: none; border-bottom-color: var(--line); }
+.edit-kicker { font-size: 11px; letter-spacing: 0.2em; text-transform: uppercase; color: var(--accent); margin: 0 0 2px; }
+.edit-when { display: grid; grid-template-columns: 1fr 120px; gap: 10px; margin-bottom: 16px; }
+.edit-when .input { width: 100%; min-width: 0; }
 .timer { font-variant-numeric: tabular-nums; color: var(--accent); font-weight: 600; }
 
 .ex-card { background: var(--surface); border: 1px solid var(--line); border-radius: 14px; padding: 12px 12px 8px; margin-bottom: 12px; }
