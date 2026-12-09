@@ -7,7 +7,7 @@ const MUSCLES = {
 };
 
 const EQUIPMENT = {
-  barbell: 'Barbell', dumbbell: 'Dumbbell', machine: 'Machine', cable: 'Cable', bodyweight: 'Bodyweight', other: 'Other',
+  barbell: 'Barbell', dumbbell: 'Dumbbell', machine: 'Machine', cable: 'Cable', bodyweight: 'Bodyweight', assisted: 'Assisted', other: 'Other',
 };
 
 // [id, name, equipment, primary muscles, secondary muscles]
@@ -20,6 +20,7 @@ const BUILTIN_EXERCISES = [
   ['cable-fly', 'Cable Fly', 'cable', ['chest'], ['shoulders']],
   ['pec-deck', 'Pec Deck', 'machine', ['chest'], ['shoulders']],
   ['dips', 'Dips', 'bodyweight', ['chest', 'triceps'], ['shoulders']],
+  ['assisted-dip', 'Assisted Dip', 'assisted', ['chest', 'triceps'], ['shoulders']],
   ['push-up', 'Push-Up', 'bodyweight', ['chest'], ['triceps', 'shoulders', 'abs']],
   ['ohp', 'Overhead Press', 'barbell', ['shoulders'], ['triceps', 'traps', 'abs']],
   ['db-shoulder-press', 'Dumbbell Shoulder Press', 'dumbbell', ['shoulders'], ['triceps']],
@@ -54,6 +55,7 @@ const BUILTIN_EXERCISES = [
   ['calf-raise', 'Standing Calf Raise', 'machine', ['calves'], []],
   ['seated-calf-raise', 'Seated Calf Raise', 'machine', ['calves'], []],
   ['pull-up', 'Pull-Up', 'bodyweight', ['lats'], ['biceps', 'upperback', 'forearms']],
+  ['assisted-pull-up', 'Assisted Pull-Up', 'assisted', ['lats'], ['biceps', 'upperback', 'forearms']],
   ['chin-up', 'Chin-Up', 'bodyweight', ['lats', 'biceps'], ['upperback', 'forearms']],
   ['lat-pulldown', 'Lat Pulldown', 'cable', ['lats'], ['biceps', 'upperback']],
   ['straight-arm-pulldown', 'Straight-Arm Pulldown', 'cable', ['lats'], ['triceps']],

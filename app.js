@@ -119,6 +119,16 @@ const ICON = {
 const doneSets = (e) => e.sets.filter((s) => s.done && s.r > 0);
 const sortedWorkouts = () => [...S.workouts].sort((a, b) => b.start - a.start);
 const volumeOf = (w) => w.exercises.reduce((t, e) => t + doneSets(e).reduce((a, s) => a + (s.w || 0) * s.r, 0), 0);
+// Assisted exercises (assisted dip / pull-up machines) log the assistance in set.a; set.w stays 0.
+// Less assistance is better. Strength is compared on effective load = bodyweight − assistance,
+// using the latest logged bodyweight (180 lb if none has been logged).
+const isAssist = (id) => ex(id).equip === 'assisted';
+const refBw = () => { const b = S.bodyweight.reduce((m, x) => (!m || x.t > m.t ? x : m), null); return b ? b.lb : 180; };
+const effLoad = (s) => Math.max(1, refBw() - (s.a || 0));
+const loadOf = (id, s) => (isAssist(id) ? s.a : s.w); // the number shown in the weight column
+const setTxt = (id, s) => (isAssist(id) ? (s.a > 0 ? `−${W(s.a)}` : 'BW') : s.w ? W(s.w) : 'BW');
+const prTxt = (id, s) => (isAssist(id) ? `${s.a > 0 ? `${W(s.a)} ${unit()} assist` : 'no assist'} × ${s.r}` : s.w ? `${W(s.w)} × ${s.r}` : `${s.r} reps`);
+const cleanSet = (s) => (s.a != null ? { w: s.w || 0, a: s.a, r: s.r, done: true } : { w: s.w || 0, r: s.r, done: true });
 const setCount = (w) => w.exercises.reduce((t, e) => t + doneSets(e).length, 0);
 
 // While editing a past workout, "previous" means sessions before it, never the workout itself.
@@ -135,9 +145,10 @@ function lastPerformance(exId, before = Infinity, skipId = null) {
 function priorBests(skipId = null) {
   const b = {};
   for (const w of S.workouts) if (w.id !== skipId) for (const e of w.exercises) {
-    const p = b[e.exId] || (b[e.exId] = { e1: 0, reps: 0 });
+    const p = b[e.exId] || (b[e.exId] = { e1: 0, reps: 0, ae1: 0 });
     for (const s of doneSets(e)) {
-      if (s.w > 0) p.e1 = Math.max(p.e1, e1(s.w, s.r));
+      if (isAssist(e.exId)) p.ae1 = Math.max(p.ae1, e1(effLoad(s), s.r));
+      else if (s.w > 0) p.e1 = Math.max(p.e1, e1(s.w, s.r));
       else p.reps = Math.max(p.reps, s.r);
     }
   }
@@ -147,6 +158,7 @@ function priorBests(skipId = null) {
 function isPR(exId, s, bests) {
   const pb = bests[exId];
   if (!pb || !s.done || !(s.r > 0)) return false;
+  if (isAssist(exId)) return pb.ae1 > 0 && e1(effLoad(s), s.r) > pb.ae1 + 1e-6;
   if (s.w > 0) return pb.e1 > 0 && e1(s.w, s.r) > pb.e1 + 1e-6;
   return pb.e1 === 0 && pb.reps > 0 && s.r > pb.reps;
 }
@@ -269,20 +281,21 @@ function viewActive() {
 
 function exCard(e, i, bests) {
   const x = ex(e.exId);
-  const bw = x.equip === 'bodyweight';
+  const bw = x.equip === 'bodyweight', as = x.equip === 'assisted';
   const ed = S.active && S.active.editOf;
   const prev = (ed ? lastPerformance(e.exId, S.active.start, ed) : lastPerformance(e.exId)) || [];
   const rows = e.sets.map((s, j) => {
     const p = prev[j] || prev[prev.length - 1];
-    const ph = e.sug && !ed ? { w: e.sug.w, r: e.sug.r } : p; // overload suggestion replaces last time's numbers as the default
+    const ph = e.sug && !ed ? e.sug : p; // overload suggestion replaces last time's numbers as the default
+    const phW = ph ? loadOf(e.exId, ph) : null, sw = loadOf(e.exId, s);
     const pr = isPR(e.exId, s, bests);
-    const prevTxt = p ? `${p.w ? W(p.w) : bw ? 'BW' : '0'} × ${p.r}` : '—';
+    const prevTxt = p ? `${as ? setTxt(e.exId, p) : p.w ? W(p.w) : bw ? 'BW' : '0'} × ${p.r}` : '—';
     return `
       <tr class="${s.done ? 'done' : ''}">
         <td class="n">${j + 1}</td>
         <td class="prev">${prevTxt}</td>
         <td><input class="set-in" inputmode="decimal" enterkeyhint="next" data-bind="w" data-i="${i}" data-j="${j}"
-             value="${s.w != null ? Wi(s.w) : ''}" placeholder="${ph ? (ph.w ? Wi(ph.w) : '0') : ''}" aria-label="Set ${j + 1} weight" /></td>
+             value="${sw != null ? Wi(sw) : ''}" placeholder="${ph ? (phW ? Wi(phW) : '0') : ''}" aria-label="Set ${j + 1} ${as ? 'assistance' : 'weight'}" /></td>
         <td><input class="set-in" inputmode="numeric" enterkeyhint="done" data-bind="r" data-i="${i}" data-j="${j}"
              value="${s.r != null ? s.r : ''}" placeholder="${ph ? ph.r : ''}" aria-label="Set ${j + 1} reps" /></td>
         <td class="ok"><button class="check ${s.done ? 'on' : ''}" data-action="toggle-set" data-i="${i}" data-j="${j}"
@@ -300,7 +313,7 @@ function exCard(e, i, bests) {
       </div>
       ${e.sug && !ed ? sugBlock(e, i) : ''}
       <table class="sets">
-        <thead><tr><th>Set</th><th>Previous</th><th>${bw ? '+' : ''}${unit()}</th><th>Reps</th><th>Done</th></tr></thead>
+        <thead><tr><th>Set</th><th>Previous</th><th>${as ? `Assist ${unit()}` : `${bw ? '+' : ''}${unit()}`}</th><th>Reps</th><th>Done</th></tr></thead>
         <tbody>${rows}</tbody>
       </table>
       <div class="ex-foot"><button class="btn sm ghost" data-action="add-set" data-i="${i}">+ Add set</button></div>
@@ -350,7 +363,7 @@ function workoutSheet(id) {
     ${w.exercises.map((e) => `
       <div class="detail-ex">
         <div style="font-weight:600">${esc(ex(e.exId).name)}</div>
-        <div class="sets-line">${doneSets(e).map((s) => `${s.w ? W(s.w) : 'BW'} × ${s.r}`).join(' &nbsp;·&nbsp; ')}</div>
+        <div class="sets-line">${doneSets(e).map((s) => `${setTxt(e.exId, s)} × ${s.r}`).join(' &nbsp;·&nbsp; ')}</div>
       </div>`).join('')}
     <div class="btn-row" style="margin-top:16px">
       <button class="btn" data-action="repeat-wo" data-id="${w.id}">Repeat</button>
@@ -371,14 +384,23 @@ function viewProgress() {
   const id = ui.progressEx;
   const sessions = sessionsFor(id);
   const all = sessions.flatMap((s) => s.sets);
-  const bwOnly = all.every((s) => !(s.w > 0));
+  const as = isAssist(id);
+  const bwOnly = !as && all.every((s) => !(s.w > 0));
+  const minA = (sets) => sets.reduce((m, s) => ((s.a || 0) < (m.a || 0) || ((s.a || 0) === (m.a || 0) && s.r > m.r) ? s : m));
 
-  const metrics = bwOnly
+  const metrics = as
+    ? [['assist', 'Assistance'], ['reps', 'Best set']]
+    : bwOnly
     ? [['reps', 'Best set'], ['volume', 'Total reps']]
     : [['e1rm', 'Est. 1RM'], ['top', 'Heaviest'], ['volume', 'Volume']];
   if (!metrics.some(([k]) => k === ui.metric)) ui.metric = metrics[0][0];
 
   const pts = sessions.map(({ t, sets }) => {
+    if (as) {
+      if (ui.metric === 'assist') { const b = minA(sets); return { t, v: toD(b.a || 0), sub: `× ${b.r} reps` }; }
+      const b = sets.reduce((m, s) => (s.r > m.r || (s.r === m.r && (s.a || 0) < (m.a || 0)) ? s : m));
+      return { t, v: b.r, sub: b.a > 0 ? `at ${W(b.a)} ${unit()} assist` : 'no assist' };
+    }
     if (bwOnly) {
       const best = Math.max(...sets.map((s) => s.r));
       return ui.metric === 'reps'
@@ -395,10 +417,16 @@ function viewProgress() {
     }
     return { t, v: toD(sets.reduce((a, s) => a + s.w * s.r, 0)), sub: plural(sets.length, 'set') };
   });
-  const yUnit = bwOnly ? 'reps' : unit();
+  const yUnit = bwOnly || (as && ui.metric === 'reps') ? 'reps' : unit();
 
   let statsHtml, recordsHtml = '';
-  if (bwOnly) {
+  if (as) {
+    const least = minA(all);
+    statsHtml = `
+      <div class="stat"><b>${least.a > 0 ? W(least.a) : '0'}</b><span>Least assist (${unit()})</span></div>
+      <div class="stat"><b>${Math.max(...all.map((s) => s.r))}</b><span>Most reps</span></div>
+      <div class="stat"><b>${sessions.length}</b><span>Sessions</span></div>`;
+  } else if (bwOnly) {
     statsHtml = `
       <div class="stat"><b>${Math.max(...all.map((s) => s.r))}</b><span>Most reps</span></div>
       <div class="stat"><b>${sessions.length}</b><span>Sessions</span></div>
@@ -441,7 +469,7 @@ function viewProgress() {
       ${sessions.slice(-6).reverse().map((s) => `
         <div class="detail-ex" style="border-bottom:1px solid var(--line)">
           <div class="row between"><span class="small" style="font-weight:600">${fmtDate(s.t)}</span><span class="small muted">${esc(s.w.name)}</span></div>
-          <div class="sets-line">${s.sets.map((x) => `${x.w ? W(x.w) : 'BW'} × ${x.r}`).join(' &nbsp;·&nbsp; ')}</div>
+          <div class="sets-line">${s.sets.map((x) => `${setTxt(id, x)} × ${x.r}`).join(' &nbsp;·&nbsp; ')}</div>
         </div>`).join('')}
     </div>
   `;
@@ -876,6 +904,33 @@ function suggest(exId) {
     return 0.7 * vals[vals.length - 1] + 0.3 * (ew / ws);
   };
 
+  if (isAssist(exId)) {
+    // Assisted: lower the assistance, scored on effective load (bodyweight − assistance).
+    const R = refBw();
+    const top = (sets) => sets.reduce((m, s) => (e1(effLoad(s), s.r) > e1(effLoad(m), m.r) ? s : m));
+    const est = blend(ses.map((s) => { const t = top(s.sets); return e1(effLoad(t), t.r); }));
+    const repCount = {};
+    ses.forEach((s) => { const r = top(s.sets).r; repCount[r] = (repCount[r] || 0) + 1; });
+    const lastTop = top(last.sets);
+    const rt = +Object.keys(repCount).reduce((a, b) => (repCount[b] > repCount[a] || (repCount[b] === repCount[a] && +b === lastTop.r) ? b : a));
+    const inc = unit() === 'kg' ? 2.5 : 5;
+    const goal = toD(est * (1 + x)), RD = toD(R), aLast = toD(lastTop.a || 0);
+    let best = null;
+    for (let k = -3; k <= 4; k++) {
+      const a = Math.max(0, Math.round((aLast - k * inc) / inc) * inc);
+      if (a >= RD) continue;
+      for (let r = Math.max(1, rt - 3); r <= rt + 3; r++) {
+        const v = e1(RD - a, r);
+        if (v > goal * 1.012) continue;
+        const score = v - Math.abs(r - rt) * 0.012 * goal;
+        if (!best || score > best.score) best = { a, r, score };
+      }
+    }
+    if (!best) best = { a: Math.round((aLast + inc) / inc) * inc, r: rt };
+    const aLb = fromD(best.a);
+    return { w: 0, a: aLb, r: best.r, x: e1(Math.max(1, R - aLb), best.r) / est - 1, est };
+  }
+
   if (last.sets.every((s) => !(s.w > 0))) {
     // Bodyweight: progress reps, measured on the same 1RM-equivalent scale (1 + reps/30).
     const est = blend(ses.map((s) => Math.max(...s.sets.map((z) => z.r))));
@@ -915,7 +970,9 @@ function outcomeOf(e) {
   if (e.fb === true || e.fb === false) return { y: e.fb ? 1 : 0, wt: 1 };
   const done = e.sets.filter((s) => s.done && s.r > 0);
   if (!done.length) return null;
-  const hit = done.every((s) => (s.w || 0) >= e.sug.w - 0.01 && s.r >= e.sug.r);
+  const hit = e.sug.a != null
+    ? done.every((s) => (s.a || 0) <= e.sug.a + 0.01 && s.r >= e.sug.r)
+    : done.every((s) => (s.w || 0) >= e.sug.w - 0.01 && s.r >= e.sug.r);
   return { y: hit ? 1 : 0, wt: 0.5 };
 }
 
@@ -934,8 +991,8 @@ function learn(exId, sug, o) {
 
 function sugBlock(e, i) {
   const s = e.sug, anyDone = e.sets.some((x) => x.done);
-  const what = s.w ? `${W(s.w)} ${unit()} × ${s.r}` : `${s.r} reps`;
-  const pct = `${s.x >= 0 ? '+' : '−'}${num(Math.abs(s.x * 100))}% ${s.w ? 'vs est. 1RM' : 'vs last time'}`;
+  const what = s.a != null ? `${s.a > 0 ? `${W(s.a)} ${unit()} assist` : 'No assist'} × ${s.r}` : s.w ? `${W(s.w)} ${unit()} × ${s.r}` : `${s.r} reps`;
+  const pct = `${s.x >= 0 ? '+' : '−'}${num(Math.abs(s.x * 100))}% ${s.w || s.a != null ? 'vs est. 1RM' : 'vs last time'}`;
   let fb = '';
   if (e.fb != null) {
     fb = `<div class="sug-q"><span>${e.fb ? 'You said this was attainable' : 'You said this was not attainable'}</span><button class="chip" data-action="sug-fb" data-i="${i}" data-v="">Change</button></div>`;
@@ -1064,7 +1121,7 @@ function summarySheet(w, prs) {
       <div class="stat"><b>${setCount(w)}</b><span>Sets</span></div>
       <div class="stat"><b>${compact(toD(volumeOf(w)))}</b><span>Volume (${unit()})</span></div>
     </div>
-    ${prs.length ? `<h2>Personal records</h2>${prs.map((p) => `<div class="list-item"><span class="tag pr">PR</span><span class="grow">${esc(ex(p.exId).name)}</span><b>${p.s.w ? `${W(p.s.w)} × ${p.s.r}` : `${p.s.r} reps`}</b></div>`).join('')}` : ''}
+    ${prs.length ? `<h2>Personal records</h2>${prs.map((p) => `<div class="list-item"><span class="tag pr">PR</span><span class="grow">${esc(ex(p.exId).name)}</span><b>${prTxt(p.exId, p.s)}</b></div>`).join('')}` : ''}
     <div class="btn-row" style="margin-top:18px">
       ${w.routineId && S.routines.some((r) => r.id === w.routineId) ? '' : `<button class="btn" data-action="wo-to-routine" data-id="${w.id}">Save as routine</button>`}
       <button class="btn primary" data-action="close-sheet">Done</button>
@@ -1105,7 +1162,7 @@ function editWorkout(id) {
   if (!w) return;
   S.active = {
     id: w.id, editOf: w.id, name: w.name, start: w.start, dur: Math.max(0, w.end - w.start), routineId: w.routineId || null, overload: false,
-    exercises: w.exercises.map((e) => ({ ...e, sets: e.sets.map((x) => ({ w: x.w, r: x.r, done: true })) })),
+    exercises: w.exercises.map((e) => ({ ...e, sets: e.sets.map((x) => ({ ...cleanSet(x), w: x.w })) })),
   };
   save();
   closeSheet();
@@ -1116,7 +1173,7 @@ function editWorkout(id) {
 function saveEdit() {
   const a = S.active;
   const kept = a.exercises.map((e) => {
-    const o = { exId: e.exId, sets: doneSets(e).map((s) => ({ w: s.w || 0, r: s.r, done: true })) };
+    const o = { exId: e.exId, sets: doneSets(e).map(cleanSet) };
     if (e.sug) { o.sug = e.sug; o.fb = e.fb ?? null; }
     return o;
   }).filter((e) => e.sets.length);
@@ -1148,7 +1205,7 @@ function finishWorkout() {
   if (a.editOf) return saveEdit();
   const kept = a.exercises.map((e) => ({
     exId: e.exId,
-    sets: doneSets(e).map((s) => ({ w: s.w || 0, r: s.r, done: true })),
+    sets: doneSets(e).map(cleanSet),
     ...(e.sug ? { sug: e.sug, fb: e.fb ?? null } : {}),
   })).filter((e) => e.sets.length);
   if (!kept.length) {
@@ -1161,7 +1218,7 @@ function finishWorkout() {
   const prs = [];
   for (const e of kept) {
     const cand = e.sets.filter((s) => isPR(e.exId, s, bests));
-    if (cand.length) prs.push({ exId: e.exId, s: cand.reduce((m, s) => (s.w > 0 ? (e1(s.w, s.r) > e1(m.w, m.r) ? s : m) : s.r > m.r ? s : m)) });
+    if (cand.length) prs.push({ exId: e.exId, s: cand.reduce((m, s) => (isAssist(e.exId) ? (e1(effLoad(s), s.r) > e1(effLoad(m), m.r) ? s : m) : s.w > 0 ? (e1(s.w, s.r) > e1(m.w, m.r) ? s : m) : s.r > m.r ? s : m)) });
   }
   for (const e of a.exercises) { const o = outcomeOf(e); if (o) learn(e.exId, e.sug, o); }
   const w = { id: a.id, name: a.name.trim() || 'Workout', start: a.start, end: Date.now(), routineId: a.routineId, exercises: kept };
@@ -1305,7 +1362,9 @@ const ACTIONS = {
   'add-set': (t) => {
     const e = S.active.exercises[+t.dataset.i];
     const last = e.sets[e.sets.length - 1];
-    e.sets.push({ w: last && last.w != null ? last.w : null, r: last && last.r != null ? last.r : null, done: false });
+    const ns = { w: last && last.w != null ? last.w : null, r: last && last.r != null ? last.r : null, done: false };
+    if (isAssist(e.exId)) ns.a = last && last.a != null ? last.a : null;
+    e.sets.push(ns);
     save(); render();
   },
   'toggle-set': (t) => {
@@ -1317,11 +1376,12 @@ const ACTIONS = {
     const [wIn, rIn] = row.querySelectorAll('input');
     if (s.r == null) s.r = parseInt(rIn.placeholder, 10) || null;
     if (!(s.r > 0)) { toast('Enter reps first'); rIn.focus(); return; }
-    if (s.w == null) { const p = num0(wIn.placeholder); s.w = p != null ? fromD(p) : 0; }
+    if (isAssist(e.exId)) { if (s.a == null) { const p = num0(wIn.placeholder); s.a = p != null ? fromD(p) : 0; } s.w = 0; }
+    else if (s.w == null) { const p = num0(wIn.placeholder); s.w = p != null ? fromD(p) : 0; }
     const bests = priorBests(S.active.editOf);
     s.done = true;
     if (navigator.vibrate) navigator.vibrate(15);
-    if (isPR(e.exId, s, bests)) toast(`New PR: ${ex(e.exId).name}, ${s.w ? `${W(s.w)} × ${s.r}` : `${s.r} reps`}`);
+    if (isPR(e.exId, s, bests)) toast(`New PR: ${ex(e.exId).name}, ${prTxt(e.exId, s)}`);
     save(); render(); if (!S.active.editOf) startRest();
   },
   'ex-menu': (t) => {
@@ -1474,7 +1534,11 @@ const BINDS = {
   'wo-name': (t) => { S.active.name = t.value; save(); },
   'wo-date': (t) => { const v = new Date(t.value).getTime(); if (Number.isFinite(v)) { S.active.start = v; save(); } },
   'wo-dur': (t) => { const v = parseInt(t.value, 10); if (Number.isFinite(v) && v >= 0) { S.active.dur = v * 60000; save(); } },
-  w: (t) => { const v = num0(t.value); S.active.exercises[+t.dataset.i].sets[+t.dataset.j].w = v == null ? null : fromD(v); save(); },
+  w: (t) => {
+    const v = num0(t.value), e = S.active.exercises[+t.dataset.i];
+    e.sets[+t.dataset.j][isAssist(e.exId) ? 'a' : 'w'] = v == null ? null : Math.max(0, fromD(v));
+    save();
+  },
   r: (t) => { const v = parseInt(t.value, 10); S.active.exercises[+t.dataset.i].sets[+t.dataset.j].r = Number.isFinite(v) ? v : null; save(); },
   'pick-q': (t) => { ui.pick.q = t.value; document.getElementById('pick-list').innerHTML = pickList(); },
   'rt-name': (t) => { ui.routine.name = t.value; },
