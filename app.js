@@ -32,7 +32,7 @@ const REST_OPTIONS = [60, 90, 120, 180, 240];
 function defaults() {
   return {
     version: 1,
-    settings: { unit: 'lb', rest: 120, bar: { lb: 45, kg: 20 }, muscleCount: 'primary' },
+    settings: { unit: 'lb', rest: 120, bar: { lb: 45, kg: 20 }, muscleCount: 'primary', checkSets: true },
     customExercises: [],
     routines: [],
     workouts: [],
@@ -296,14 +296,17 @@ function muscleTally(a) {
     <div class="tally-head"><span>Sets per muscle</span><span class="muted">${both ? 'Primary + secondary' : 'Primary only'}</span></div>
     ${list.length
       ? `<div class="tally">${list.map(([m, n]) => `<span class="tally-pill"><b>${n}</b>${esc(MUSCLES[m])}</span>`).join('')}</div>`
-      : '<div class="small muted">Check off a set to start counting.</div>'}
+      : `<div class="small muted">${checksOn() ? 'Check off a set to start counting.' : 'Enter reps for a set to start counting.'}</div>`}
   </div>`;
 }
+
+const checksOn = () => S.settings.checkSets !== false;
 
 function exCard(e, i, bests) {
   const x = ex(e.exId);
   const bw = x.equip === 'bodyweight', as = x.equip === 'assisted';
   const ed = S.active && S.active.editOf;
+  const chk = checksOn();
   const prev = (ed ? lastPerformance(e.exId, S.active.start, ed) : lastPerformance(e.exId)) || [];
   const rows = e.sets.map((s, j) => {
     const p = prev[j] || prev[prev.length - 1];
@@ -319,8 +322,8 @@ function exCard(e, i, bests) {
              value="${sw != null ? Wi(sw) : ''}" placeholder="${ph ? (phW ? Wi(phW) : '0') : ''}" aria-label="Set ${j + 1} ${as ? 'assistance' : 'weight'}" /></td>
         <td><input class="set-in" inputmode="numeric" enterkeyhint="done" data-bind="r" data-i="${i}" data-j="${j}"
              value="${s.r != null ? s.r : ''}" placeholder="${ph ? ph.r : ''}" aria-label="Set ${j + 1} reps" /></td>
-        <td class="ok"><button class="check ${s.done ? 'on' : ''}" data-action="toggle-set" data-i="${i}" data-j="${j}"
-             aria-pressed="${s.done}" aria-label="Complete set ${j + 1}">${ICON.check}</button>${pr ? '<span class="pr-dot">PR</span>' : ''}</td>
+        ${chk ? `<td class="ok"><button class="check ${s.done ? 'on' : ''}" data-action="toggle-set" data-i="${i}" data-j="${j}"
+             aria-pressed="${s.done}" aria-label="Complete set ${j + 1}">${ICON.check}</button>${pr ? '<span class="pr-dot">PR</span>' : ''}</td>` : ''}
       </tr>`;
   }).join('');
   return `
@@ -334,7 +337,7 @@ function exCard(e, i, bests) {
       </div>
       ${e.sug && !ed ? sugBlock(e, i) : ''}
       <table class="sets">
-        <thead><tr><th>Set</th><th>Previous</th><th>${as ? `Assist ${unit()}` : `${bw ? '+' : ''}${unit()}`}</th><th>Reps</th><th>Done</th></tr></thead>
+        <thead><tr><th>Set</th><th>Previous</th><th>${as ? `Assist ${unit()}` : `${bw ? '+' : ''}${unit()}`}</th><th>Reps</th>${chk ? '<th>Done</th>' : ''}</tr></thead>
         <tbody>${rows}</tbody>
       </table>
       <div class="ex-foot"><button class="btn sm ghost" data-action="add-set" data-i="${i}">+ Add set</button></div>
@@ -733,6 +736,8 @@ function viewTools() {
         <div class="seg"><button data-action="unit" data-u="lb" class="${u === 'lb' ? 'on' : ''}">lb</button><button data-action="unit" data-u="kg" class="${u === 'kg' ? 'on' : ''}">kg</button></div></div>
       <div class="row between" style="flex-wrap:wrap"><span>Rest timer</span>
         <div class="seg">${REST_OPTIONS.map((r) => `<button data-action="rest-set" data-s="${r}" class="${S.settings.rest === r ? 'on' : ''}">${r < 120 ? `${r}s` : `${r / 60}m`}</button>`).join('')}<button data-action="rest-set" data-s="0" class="${!S.settings.rest ? 'on' : ''}">Off</button></div></div>
+      <div class="row between" style="flex-wrap:wrap;gap:8px"><span>Check off sets</span>
+        <div class="seg"><button data-action="check-sets" data-v="1" class="${checksOn() ? 'on' : ''}">On</button><button data-action="check-sets" data-v="0" class="${!checksOn() ? 'on' : ''}">Off</button></div></div>
       <div class="row between" style="flex-wrap:wrap;gap:8px"><span>Sets per muscle counts</span>
         <div class="seg"><button data-action="muscle-count" data-v="primary" class="${S.settings.muscleCount !== 'both' ? 'on' : ''}">Primary</button><button data-action="muscle-count" data-v="both" class="${S.settings.muscleCount === 'both' ? 'on' : ''}">Primary + secondary</button></div></div>
     </div>
@@ -1206,8 +1211,7 @@ function saveEdit() {
     if (i >= 0) S.workouts.splice(i, 1);
     S.active = null; save(); render(); toast('Workout deleted'); return;
   }
-  const open = a.exercises.reduce((t, e) => t + e.sets.filter((s) => !s.done).length, 0);
-  if (open && !confirm(`${plural(open, 'set')} not checked off and will be removed. Save anyway?`)) return;
+  if (!openSetsOk('will be removed. Save anyway?')) return;
   const w = { id: a.editOf, name: a.name.trim() || 'Workout', start: a.start, end: a.start + a.dur, routineId: a.routineId, exercises: kept };
   if (i >= 0) S.workouts[i] = w; else S.workouts.push(w);
   S.active = null;
@@ -1223,6 +1227,46 @@ function backToWorkout(id) {
   location.hash = 'history';
 }
 
+// Warn before dropping unfinished sets. With checkboxes off, only sets that have a weight but no reps count as unfinished.
+function openSetsOk(tail) {
+  const a = S.active;
+  if (checksOn()) {
+    const open = a.exercises.reduce((t, e) => t + e.sets.filter((s) => !s.done).length, 0);
+    return !open || confirm(`${plural(open, 'set')} not checked off and ${tail}`);
+  }
+  const open = a.exercises.reduce((t, e) => t + e.sets.filter((s) => !s.done && loadOf(e.exId, s) != null).length, 0);
+  return !open || confirm(`${plural(open, 'set')} ${open === 1 ? 'has' : 'have'} a weight but no reps and ${tail}`);
+}
+
+// With checkboxes off, a set counts as done as soon as it has reps. A blank weight takes the
+// suggested or previous weight shown as the placeholder.
+function autoDone(inp) {
+  const i = +inp.dataset.i, j = +inp.dataset.j, a = S.active;
+  const e = a.exercises[i], s = e.sets[j];
+  const now = s.r > 0, was = s.done;
+  if (now === was) return;
+  if (now) {
+    const wIn = inp.closest('tr').querySelector('[data-bind=w]');
+    const key = isAssist(e.exId) ? 'a' : 'w';
+    if (s[key] == null) {
+      const p = num0(wIn.placeholder);
+      s[key] = p != null ? fromD(p) : 0;
+      if (p != null) wIn.value = Wi(s[key]);
+    }
+    if (key === 'a') s.w = 0;
+    const bests = priorBests(a.editOf);
+    s.done = true;
+    if (isPR(e.exId, s, bests)) toast(`New PR: ${ex(e.exId).name}, ${prTxt(e.exId, s)}`);
+  } else s.done = false;
+  save();
+  inp.closest('tr').classList.toggle('done', s.done);
+  const tally = document.querySelector('.tally-card');
+  if (tally) tally.outerHTML = muscleTally(a);
+  const card = document.querySelectorAll('.ex-card')[i], sug = card && card.querySelector('.sug');
+  if (sug && e.sug && !a.editOf) sug.outerHTML = sugBlock(e, i);
+  if (now && !a.editOf) startRest();
+}
+
 function finishWorkout() {
   const a = S.active;
   if (a.editOf) return saveEdit();
@@ -1232,11 +1276,10 @@ function finishWorkout() {
     ...(e.sug ? { sug: e.sug, fb: e.fb ?? null } : {}),
   })).filter((e) => e.sets.length);
   if (!kept.length) {
-    if (confirm('No sets are checked off. Discard this workout?')) discardWorkout(true);
+    if (confirm(checksOn() ? 'No sets are checked off. Discard this workout?' : 'No sets have reps entered. Discard this workout?')) discardWorkout(true);
     return;
   }
-  const open = a.exercises.reduce((t, e) => t + e.sets.filter((s) => !s.done).length, 0);
-  if (open && !confirm(`${plural(open, 'set')} not checked off and won't be saved. Finish anyway?`)) return;
+  if (!openSetsOk('won\'t be saved. Finish anyway?')) return;
   const bests = priorBests();
   const prs = [];
   for (const e of kept) {
@@ -1512,6 +1555,20 @@ const ACTIONS = {
   },
   'del-bw': (t) => { S.bodyweight = S.bodyweight.filter((b) => b.t !== +t.dataset.t); save(); render(); },
   unit: (t) => { S.settings.unit = t.dataset.u; ui.plateTarget = ''; save(); render(); },
+  'check-sets': (t) => {
+    S.settings.checkSets = t.dataset.v === '1';
+    // Turning checkboxes off: any set with reps entered now counts as done.
+    if (!S.settings.checkSets && S.active) for (const e of S.active.exercises) for (const x of e.sets) if (x.r > 0 && !x.done) {
+      const ed = S.active.editOf;
+      const prev = (ed ? lastPerformance(e.exId, S.active.start, ed) : lastPerformance(e.exId)) || [];
+      const ph = e.sug && !ed ? e.sug : prev[e.sets.indexOf(x)] || prev[prev.length - 1];
+      const key = isAssist(e.exId) ? 'a' : 'w';
+      if (x[key] == null) x[key] = ph ? loadOf(e.exId, ph) || 0 : 0;
+      if (key === 'a') x.w = 0;
+      x.done = true;
+    }
+    save(); render();
+  },
   'muscle-count': (t) => { S.settings.muscleCount = t.dataset.v; save(); render(); },
   'rest-set': (t) => { S.settings.rest = +t.dataset.s; save(); render(); },
   'new-custom': (t) => customEditor(t.dataset.from === 'picker'),
@@ -1563,7 +1620,12 @@ const BINDS = {
     e.sets[+t.dataset.j][isAssist(e.exId) ? 'a' : 'w'] = v == null ? null : Math.max(0, fromD(v));
     save();
   },
-  r: (t) => { const v = parseInt(t.value, 10); S.active.exercises[+t.dataset.i].sets[+t.dataset.j].r = Number.isFinite(v) ? v : null; save(); },
+  r: (t) => {
+    const v = parseInt(t.value, 10);
+    S.active.exercises[+t.dataset.i].sets[+t.dataset.j].r = Number.isFinite(v) ? v : null;
+    save();
+    if (!checksOn()) autoDone(t);
+  },
   'pick-q': (t) => { ui.pick.q = t.value; document.getElementById('pick-list').innerHTML = pickList(); },
   'rt-name': (t) => { ui.routine.name = t.value; },
   'cx-name': (t) => { ui.custom.c.name = t.value; },
