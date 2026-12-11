@@ -32,7 +32,7 @@ const REST_OPTIONS = [60, 90, 120, 180, 240];
 function defaults() {
   return {
     version: 1,
-    settings: { unit: 'lb', rest: 120, bar: { lb: 45, kg: 20 } },
+    settings: { unit: 'lb', rest: 120, bar: { lb: 45, kg: 20 }, muscleCount: 'primary' },
     customExercises: [],
     routines: [],
     workouts: [],
@@ -270,6 +270,7 @@ function viewActive() {
       <label class="field"><span>Date &amp; time</span><input class="input" type="datetime-local" value="${toLocalInput(a.start)}" data-bind="wo-date" /></label>
       <label class="field"><span>Duration (min)</span><input class="input" inputmode="numeric" value="${Math.round(a.dur / 60000)}" data-bind="wo-dur" /></label>
     </div>` : ''}
+    ${a.exercises.length ? muscleTally(a) : ''}
     ${a.exercises.map((e, i) => exCard(e, i, bests)).join('') || '<div class="card empty small">Add your first exercise to get started.</div>'}
     <button class="btn block" data-action="add-ex" style="margin-top:4px">+ Add exercise</button>
     <div class="btn-row" style="margin-top:22px">
@@ -277,6 +278,26 @@ function viewActive() {
       <button class="btn primary" data-action="finish">${ed ? 'Save changes' : 'Finish workout'}</button>
     </div>
   `;
+}
+
+// Sets per muscle in the current workout: primary muscles only by default, optionally secondary too.
+function muscleTally(a) {
+  const both = S.settings.muscleCount === 'both';
+  const c = {};
+  for (const e of a.exercises) {
+    const n = doneSets(e).length;
+    if (!n) continue;
+    const x = ex(e.exId);
+    for (const m of new Set(both ? [...x.primary, ...x.secondary] : x.primary)) c[m] = (c[m] || 0) + n;
+  }
+  const order = Object.keys(MUSCLES);
+  const list = Object.entries(c).sort((p, q) => q[1] - p[1] || order.indexOf(p[0]) - order.indexOf(q[0]));
+  return `<div class="tally-card">
+    <div class="tally-head"><span>Sets per muscle</span><span class="muted">${both ? 'Primary + secondary' : 'Primary only'}</span></div>
+    ${list.length
+      ? `<div class="tally">${list.map(([m, n]) => `<span class="tally-pill"><b>${n}</b>${esc(MUSCLES[m])}</span>`).join('')}</div>`
+      : '<div class="small muted">Check off a set to start counting.</div>'}
+  </div>`;
 }
 
 function exCard(e, i, bests) {
@@ -712,6 +733,8 @@ function viewTools() {
         <div class="seg"><button data-action="unit" data-u="lb" class="${u === 'lb' ? 'on' : ''}">lb</button><button data-action="unit" data-u="kg" class="${u === 'kg' ? 'on' : ''}">kg</button></div></div>
       <div class="row between" style="flex-wrap:wrap"><span>Rest timer</span>
         <div class="seg">${REST_OPTIONS.map((r) => `<button data-action="rest-set" data-s="${r}" class="${S.settings.rest === r ? 'on' : ''}">${r < 120 ? `${r}s` : `${r / 60}m`}</button>`).join('')}<button data-action="rest-set" data-s="0" class="${!S.settings.rest ? 'on' : ''}">Off</button></div></div>
+      <div class="row between" style="flex-wrap:wrap;gap:8px"><span>Sets per muscle counts</span>
+        <div class="seg"><button data-action="muscle-count" data-v="primary" class="${S.settings.muscleCount !== 'both' ? 'on' : ''}">Primary</button><button data-action="muscle-count" data-v="both" class="${S.settings.muscleCount === 'both' ? 'on' : ''}">Primary + secondary</button></div></div>
     </div>
 
     <h2>Custom exercises</h2>
@@ -1489,6 +1512,7 @@ const ACTIONS = {
   },
   'del-bw': (t) => { S.bodyweight = S.bodyweight.filter((b) => b.t !== +t.dataset.t); save(); render(); },
   unit: (t) => { S.settings.unit = t.dataset.u; ui.plateTarget = ''; save(); render(); },
+  'muscle-count': (t) => { S.settings.muscleCount = t.dataset.v; save(); render(); },
   'rest-set': (t) => { S.settings.rest = +t.dataset.s; save(); render(); },
   'new-custom': (t) => customEditor(t.dataset.from === 'picker'),
   'cx-m': (t) => {

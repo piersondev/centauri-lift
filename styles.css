@@ -331,3 +331,11 @@ body.locked .view { padding-bottom: 40px; }
 .sug-k { font-size: 10px; letter-spacing: 0.14em; text-transform: uppercase; color: var(--accent); font-weight: 700; margin-right: 8px; }
 .sug-q { display: flex; align-items: center; gap: 8px; margin-top: 8px; font-size: 13px; color: var(--muted); }
 .sug-q span { flex: 1; }
+
+/* Sets per muscle (active workout) */
+.tally-card { background: var(--surface); border: 1px solid var(--line); border-radius: 14px; padding: 12px 14px; margin-bottom: 12px; }
+.tally-head { display: flex; justify-content: space-between; font-size: 11px; letter-spacing: 0.14em; text-transform: uppercase; margin-bottom: 10px; }
+.tally-head span:first-child { color: var(--accent); }
+.tally { display: flex; flex-wrap: wrap; gap: 6px; }
+.tally-pill { display: inline-flex; align-items: baseline; gap: 6px; padding: 6px 10px; border-radius: 999px; background: var(--surface-2); border: 1px solid var(--line); font-size: 13px; }
+.tally-pill b { color: var(--accent); font-variant-numeric: tabular-nums; }
